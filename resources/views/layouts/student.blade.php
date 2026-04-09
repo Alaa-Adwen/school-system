@@ -76,6 +76,9 @@
         </div>
 
         <div class="nav-links">
+            <a href="{{ route('student.dashboard') }}">
+                <i class="fas fa-home me-1"></i> الرئيسية
+            </a>
             <a href="{{ route('student.exams.index') }}">
                 <i class="fas fa-file-alt me-1"></i> الامتحانات
             </a>
@@ -86,7 +89,7 @@
 
         <div class="user-info">
             <span><i class="fas fa-user-circle me-1"></i> {{ Auth::user()->name }}</span>
-            <a href="{{ route('admin.login') }}"
+            <a href="{{ route('login') }}"
                 style="color:rgba(255,255,255,0.7); font-size:13px; text-decoration:none;">
                 <i class="fas fa-sign-out-alt me-1"></i> خروج
             </a>
@@ -247,32 +250,213 @@
         function startBackgroundPoll() {
             if (backgroundPoll) return;
 
+            let wasListening = false; // ← track previous state
+
             backgroundPoll = setInterval(async () => {
                 try {
                     const res = await fetch('http://127.0.0.1:5000/result');
                     const data = await res.json();
 
+                    // Trigger listen on hotword
                     if (data.hotword_detected && !isListening) {
                         isListening = true;
-                        // ✅ Pass role=student
+                        wasListening = true;
                         fetch('http://127.0.0.1:5000/listen?role=student').catch(() => {});
                         showHotwordNotification();
                         clearMessages();
-                        addMessage('status', '🎙️ تم اكتشاف كلمة التفعيل — جاري الاستماع...');
+                        addMessage('status', '🎙️ جاري الاستماع...');
+                        return;
                     }
 
-                    if (!data.listening && !data.processing && isListening) {
-                        handleResult(data);
+                    // ← KEY FIX: detect the moment listening STOPS (transition: was listening → not listening)
+                    const justFinished = wasListening && !data.listening && !data.processing;
+                    wasListening = data.listening || data.processing;
+
+                    if (!justFinished) return; // nothing new to process
+                    isListening = false;
+
+                    if (data.query) {
+                        addMessage('user', '🗣️ ' + data.query);
+                    }
+
+                    if (window.__extraVoiceActions && window.__extraVoiceActions(data)) return;
+
+                    if (data.action === 'help') {
+                        addMessage('assistant', '🆘 جاري قراءة الأوامر المتاحة...');
+
+                    } else if (data.action === 'open_exam') {
+                        addMessage('assistant', '📝 جاري فتح الامتحان...');
+                        setTimeout(() => {
+                            window.location.href = data.route;
+                        }, 1000);
+
+                    } else if (data.action === 'next_question') {
+                        const idx = data.action_data?.question_index + 1;
+                        addMessage('assistant', `➡️ السؤال ${idx}`);
+                        if (data.action_data?.question_id && data.action_data?.answer) {
+                            selectAnswer(data.action_data.question_id, data.action_data.answer);
+                        }
+
+                    } else if (data.action === 'select_answer') {
+                        selectAnswer(data.action_data?.question_id, data.action_data?.answer);
+                        addMessage('assistant', `✅ تم اختيار ${data.action_data?.answer}`);
+
+                    } else if (data.action === 'essay_answer') {
+                        // ← NEW: fill textarea
+                        const qid = data.action_data?.question_id;
+                        const answer = data.action_data?.answer;
+                        const textarea = document.querySelector(`textarea[name="question_${qid}"]`);
+                        if (textarea) {
+                            textarea.value = answer;
+                            textarea.style.background = '#d1fae5';
+                            addMessage('assistant', `✅ تم تسجيل الإجابة`);
+                        }
+
+                    } else if (data.action === 'read_question') {
+                        addMessage('assistant', '📖 جاري قراءة السؤال...');
+
+                    } else if (data.action === 'prev_question') {
+                        addMessage('assistant', `⬅️ السؤال ${data.action_data?.question_index + 1}`);
+
+                    } else if (data.action === 'submit_confirm') {
+                        addMessage('assistant',
+                            `⚠️ أجبت على ${data.action_data?.answered} من ${data.action_data?.total}. قل سلم مرة أخرى للتأكيد`
+                        );
+
+                    } else if (data.action === 'submit_exam') {
+                        addMessage('assistant', '✅ جاري تسليم الامتحان...');
+                        setTimeout(() => {
+                            const form = document.querySelector('form');
+                            if (form) form.submit();
+                        }, 1500);
+
+                    } else if (data.action === 'read_review') {
+                        addMessage('assistant', '📖 جاري قراءة المراجعة...');
+                        fetch('http://127.0.0.1:5000/results/detail/read', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({})
+                        }).catch(() => {});
+
+                    } else if (data.route) {
+                        addMessage('assistant', '✅ جاري الانتقال...');
+                        setTimeout(() => {
+                            window.location.href = data.route;
+                        }, 1000);
+
+                    } else if (data.query) {
+                        addMessage('assistant', '❌ لم يتم التعرف على الأمر');
                     }
 
                 } catch (e) {}
             }, 1000);
         }
 
+        // ← extract shared helper so both poll handlers use it
+        function selectAnswer(qid, answer) {
+            const input = document.querySelector(`input[name="question_${qid}"][value="${answer}"]`);
+            if (input) {
+                input.checked = true;
+                const formCheck = input.closest('.form-check');
+                if (formCheck) {
+                    formCheck.style.background = '#d1fae5';
+                    formCheck.style.borderRadius = '8px';
+                    formCheck.style.padding = '4px 8px';
+                }
+            }
+        }
+
+        // ── Blueberry helpers callable from any page ──────────────────────────────
+
+        window.startBlueberryExam = function(questions, title) {
+            fetch('http://127.0.0.1:5000/exam/start', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ questions: questions, title: title })
+            }).catch(() => {});
+        };
+
+        window.readCurrentQuestion = function() {
+            fetch('http://127.0.0.1:5000/exam/read-current', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({})
+            }).catch(() => {});
+        };
+
+        window.startBlueberryReview = function(reviewData) {
+            fetch('http://127.0.0.1:5000/results/detail/read', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({})
+            }).catch(() => {});
+        };
+
+        window.startBlueberryReadScores = function(scores) {
+            if (!scores || scores.length === 0) {
+                fetch('http://127.0.0.1:5000/speak-arabic', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ text: 'لا توجد نتائج حتى الآن' })
+                }).catch(() => {});
+                return;
+            }
+            const text = scores.map(s =>
+                `${s.exam_name}: ${s.score} من ${s.max_score}`
+            ).join('، ');
+            fetch('http://127.0.0.1:5000/speak-arabic', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ text: `نتائجك: ${text}` })
+            }).catch(() => {});
+        };
+
+        // Flash messages spoken aloud for blind users
+        @if(session('success'))
+        window.__flashSuccess = @json(session('success'));
+        @endif
+        @if(session('error'))
+        window.__flashError = @json(session('error'));
+        @endif
+
         window.addEventListener('load', () => {
+            fetch('http://127.0.0.1:5000/set-role', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ role: 'student' })
+            }).catch(() => {});
+
+            // Read flash messages aloud
+            if (window.__flashSuccess) {
+                setTimeout(() => {
+                    fetch('http://127.0.0.1:5000/page/announce', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ page: 'flash_success', message: window.__flashSuccess })
+                    }).catch(() => {});
+                }, 800);
+            }
+            if (window.__flashError) {
+                setTimeout(() => {
+                    fetch('http://127.0.0.1:5000/page/announce', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ page: 'flash_error', message: window.__flashError })
+                    }).catch(() => {});
+                }, 800);
+            }
+
             checkStatus();
             setInterval(checkStatus, 5000);
             startBackgroundPoll();
+        });
+
+        // Stop all Blueberry states on page navigation
+        window.addEventListener('beforeunload', () => {
+            navigator.sendBeacon('http://127.0.0.1:5000/exam/stop');
+            navigator.sendBeacon('http://127.0.0.1:5000/exam/list/stop');
+            navigator.sendBeacon('http://127.0.0.1:5000/results/list/stop');
+            navigator.sendBeacon('http://127.0.0.1:5000/results/detail/stop');
         });
     </script>
 

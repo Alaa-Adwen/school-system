@@ -23,6 +23,7 @@ use App\Models\Course;
 | Root Redirect
 |--------------------------------------------------------------------------
 */
+
 Route::get('/', function () {
 
     if (!auth()->check()) {
@@ -45,11 +46,11 @@ Route::get('/', function () {
 
 /*
 |--------------------------------------------------------------------------
-| Unified Login 
+| Unified Login
 |--------------------------------------------------------------------------
 */
 Route::get('/login', function () {
-    return view('admin.login'); 
+    return view('admin.login');
 })->name('login');
 
 Route::post('/login', function (\Illuminate\Http\Request $request) {
@@ -171,7 +172,7 @@ Route::middleware(['auth', 'role:student'])
         Route::post('exams/{exam}/submit', [StudentExamController::class, 'submit'])->name('exams.submit');
 
         Route::get('results', [StudentExamController::class, 'results'])->name('results');
-        Route::get('exams/{studentExam}/review', [StudentExamController::class, 'showResult'])->name('exams.result');
+        Route::get('exams/{studentExam}/review', [StudentExamController::class, 'result'])->name('exams.result');
     });
 
 /*
@@ -210,4 +211,3 @@ Route::post('/enroll/{course}', function ($courseId) {
 
 Route::post('/student/analyze', [\App\Http\Controllers\Student\AIController::class, 'analyze'])
     ->name('student.analyze');
-    

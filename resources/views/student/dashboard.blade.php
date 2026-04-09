@@ -1,6 +1,5 @@
-@extends('layouts.app')
+@extends('layouts.student')
 
-@section('title', 'لوحة الطالب')
 @section('page-title', 'لوحة تحكم الطالب')
 
 @section('content')
@@ -131,3 +130,18 @@
     </div>
 
 @endsection
+
+@push('scripts')
+    <script>
+        window.addEventListener('load', () => {
+            fetch('http://127.0.0.1:5000/page/announce', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    page: 'dashboard',
+                    name: '{{ Auth::user()->name }}'
+                })
+            }).catch(() => {});
+        });
+    </script>
+@endpush

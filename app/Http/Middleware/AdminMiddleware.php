@@ -13,6 +13,6 @@ class AdminMiddleware
             return $next($request);
         }
 
-        return redirect()->route('admin.login')->with('error', 'غير مصرح لك بالدخول.');
+        return redirect()->route('login')->with('error', 'غير مصرح لك بالدخول.');
     }
 }

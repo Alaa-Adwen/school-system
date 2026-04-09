@@ -16,7 +16,7 @@ class RoleMiddleware
     public function handle($request, Closure $next, $role)
     {
         if (!auth()->check()) {
-            return redirect()->route('admin.login');
+            return redirect()->route('login');
         }
 
         if (auth()->user()->role !== $role) {

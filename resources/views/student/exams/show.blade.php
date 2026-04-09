@@ -1,233 +1,135 @@
 @extends('layouts.student')
 
+@section('page-title', $exam->title)
+
 @section('content')
 
-    <style>
-        body {
-            background: linear-gradient(135deg, #4facfe, #00f2fe);
-        }
-
-        .exam-header {
-            background: rgba(255, 255, 255, 0.2);
-            backdrop-filter: blur(10px);
-            border-radius: 15px;
-            padding: 20px;
-            color: white;
-        }
-
-        .question-card {
-            border-radius: 15px;
-            transition: 0.3s;
-        }
-
-        .question-card:hover {
-            transform: scale(1.01);
-        }
-
-        .visual {
-            border-left: 5px solid #17a2b8;
-        }
-
-        .learning {
-            border-left: 5px solid #6f42c1;
-        }
-
-        .progress {
-            height: 10px;
-        }
-    </style>
-
-    <div class="container mt-4">
-
-        <!-- 🔥 Header -->
-        <div class="exam-header mb-4 text-center">
-            <h3>📘 {{ $exam->title }}</h3>
-            <p>عدد الأسئلة: {{ $questions->count() }}</p>
-
-            <div class="alert alert-warning">
-                ⏱️ الوقت المتبقي: <span id="timer">10:00</span>
-            </div>
-
-            <!-- 🔥 Progress -->
-            <div class="progress mt-3">
-                <div id="progressBar" class="progress-bar bg-success" style="width:0%"></div>
-            </div>
+    <div class="mb-3 d-flex align-items-center justify-content-between">
+        <div>
+            <span class="badge bg-primary me-2">{{ $exam->subject->name ?? 'الاختبار' }}</span>
+            <span class="badge bg-secondary">{{ $questions->count() }} سؤال</span>
         </div>
-
-        @if ($questions->isEmpty())
-            <p class="text-white text-center">لا توجد أسئلة مناسبة لك حالياً</p>
-        @else
-
-            <form method="POST" action="{{ route('student.exams.submit', $exam->id) }}">
-                @csrf
-
-                @foreach ($questions as $question)
-                    <div class="card mb-4 shadow question-card {{ $question->learning_type }}">
-
-                        <div class="card-body">
-
-                            <!-- نوع السؤال -->
-                            @if($question->learning_type == 'visual')
-                                <span class="badge bg-info">🖼️ بصري</span>
-                            @else
-                                <span class="badge bg-purple">📖 نصي</span>
-                            @endif
-
-                            <!-- رقم السؤال -->
-                            <h5 class="mt-2">
-                                سؤال {{ $loop->iteration }} ({{ $question->marks }} درجة)
-                            </h5>
-
-                            <!-- نص السؤال -->
-                            <p>{{ $question->question_text }}</p>
-
-                            <!-- خيارات -->
-                            @if ($question->type == 'mcq')
-                                @php
-                                    $options = is_array($question->options)
-                                        ? $question->options
-                                        : json_decode($question->options, true) ?? [];
-                                @endphp
-
-                                @foreach ($options as $key => $option)
-                                    <div class="form-check mb-2">
-                                        <input class="form-check-input answer-input" type="radio" name="question_{{ $question->id }}"
-                                            value="{{ $key }}" required>
-
-                                        <label class="form-check-label">
-                                            {{ $option }}
-                                        </label>
-                                    </div>
-                                @endforeach
-
-                            @elseif($question->type == 'true_false')
-
-                                <div class="form-check">
-                                    <input class="form-check-input answer-input" type="radio" name="question_{{ $question->id }}"
-                                        value="true" required>
-                                    <label class="form-check-label">صح</label>
-                                </div>
-
-                                <div class="form-check">
-                                    <input class="form-check-input answer-input" type="radio" name="question_{{ $question->id }}"
-                                        value="false" required>
-                                    <label class="form-check-label">خطأ</label>
-                                </div>
-
-                            @elseif($question->type == 'essay')
-
-                                <textarea class="form-control answer-input" name="question_{{ $question->id }}" rows="4"
-                                    placeholder="اكتب إجابتك هنا..." required></textarea>
-
-                            @endif
-
-                        </div>
-                    </div>
-                @endforeach
-
-                <!-- زر -->
-                <div class="text-center mb-5">
-                    <button type="submit" class="btn btn-success btn-lg px-5">
-                        🚀 تسليم الامتحان
-                    </button>
-                </div>
-
-            </form>
-        @endif
-
+        <button type="button" class="btn btn-sm" style="background:#1e3a5f; color:white; border-radius:20px;"
+            onclick="startVoiceExam()">
+            <i class="fas fa-microphone me-1"></i> قراءة بالصوت مع بلوبيري
+        </button>
     </div>
 
-    <script>
-        // ⏱️ Timer
-        let time = 600;
-        let total = 600;
+    <form id="exam-form" method="POST" action="{{ route('student.exams.submit', $exam->id) }}">
+        @csrf
 
-        let timer = setInterval(function () {
+        @foreach ($questions as $index => $question)
+            <div class="card mb-4 shadow-sm" id="question-card-{{ $question->id }}">
+                <div class="card-body">
 
-            let minutes = Math.floor(time / 60);
-            let seconds = time % 60;
+                    <div class="d-flex align-items-start gap-3 mb-3">
+                        <span class="badge rounded-pill"
+                            style="background:#1e3a5f; font-size:14px; padding:6px 12px; white-space:nowrap;">
+                            {{ $index + 1 }}
+                        </span>
+                        <p class="mb-0 fw-semibold" style="font-size:16px; line-height:1.7;">
+                            {{ $question->question_text }}
+                        </p>
+                    </div>
 
-            document.getElementById('timer').innerText =
-                minutes + ":" + (seconds < 10 ? "0" : "") + seconds;
+                    <div class="me-4">
 
-            // 🔥 Progress bar
-            let percent = ((total - time) / total) * 100;
-            document.getElementById("progressBar").style.width = percent + "%";
+                        {{-- MCQ --}}
+                        @if ($question->type === 'mcq')
+                            @php
+                                $options = is_array($question->options)
+                                    ? $question->options
+                                    : (json_decode($question->options, true) ?? []);
+                                $labels = ['أ', 'ب', 'ج', 'د', 'هـ'];
+                            @endphp
+                            @foreach ($options as $i => $option)
+                                <div class="form-check mb-2">
+                                    <input class="form-check-input" type="radio" name="question_{{ $question->id }}"
+                                        id="q{{ $question->id }}_opt{{ $i }}" value="{{ $option }}">
+                                    <label class="form-check-label" for="q{{ $question->id }}_opt{{ $i }}">
+                                        <strong>{{ $labels[$i] ?? $i + 1 }}.</strong> {{ $option }}
+                                    </label>
+                                </div>
+                            @endforeach
 
-            time--;
+                            {{-- True/False --}}
+                        @elseif($question->type === 'true_false')
+                            <div class="d-flex gap-3">
+                                <div class="form-check">
+                                    <input class="form-check-input" type="radio" name="question_{{ $question->id }}"
+                                        id="q{{ $question->id }}_true" value="true">
+                                    <label class="form-check-label text-success fw-semibold"
+                                        for="q{{ $question->id }}_true">
+                                        ✓ صح
+                                    </label>
+                                </div>
+                                <div class="form-check">
+                                    <input class="form-check-input" type="radio" name="question_{{ $question->id }}"
+                                        id="q{{ $question->id }}_false" value="false">
+                                    <label class="form-check-label text-danger fw-semibold"
+                                        for="q{{ $question->id }}_false">
+                                        ✗ خطأ
+                                    </label>
+                                </div>
+                            </div>
 
-            if (time < 0) {
-                clearInterval(timer);
-                alert("⏰ انتهى الوقت! سيتم التسليم تلقائياً");
-                document.querySelector("form").submit();
-            }
+                            {{-- Open --}}
+                        @else
+                            <textarea class="form-control" name="question_{{ $question->id }}" rows="3" placeholder="اكتب إجابتك هنا..."></textarea>
+                        @endif
 
-        }, 1000);
+                    </div>
 
+                    <div class="text-end mt-2">
+                        <small class="text-muted">
+                            <i class="fas fa-star me-1" style="color:#f59e0b;"></i>
+                            {{ $question->marks }} درجة
+                        </small>
+                    </div>
 
-        // 🔥 تتبع الإجابات
-        let inputs = document.querySelectorAll('.answer-input');
-        let answered = 0;
+                </div>
+            </div>
+        @endforeach
 
-        inputs.forEach(input => {
-            input.addEventListener('change', function () {
-                answered++;
-            });
-        });
-    </script>
+        <div class="text-center mt-4 mb-5">
+            <button type="submit" class="btn btn-lg px-5"
+                style="background: linear-gradient(135deg,#1e3a5f,#2d6a9f); color:white; border-radius:12px;">
+                <i class="fas fa-paper-plane me-2"></i>
+                تسليم الاختبار
+            </button>
+        </div>
+
+    </form>
 
 @endsection
 
-<script>
-    let startTime = Date.now();
-    let answersCount = 0;
+@push('scripts')
+    @php
+        $bbQuestionsData = $questions->map(function ($q) {
+            $opts = is_array($q->options) ? $q->options : json_decode($q->options, true);
+            return [
+                'id' => $q->id,
+                'text' => $q->question_text,
+                'type' => $q->type,
+                'options' => $opts ?? [],
+                'marks' => $q->marks,
+            ];
+        })->values();
+    @endphp
+    <script>
+        // ── Build questions payload for Blueberry ──────────────────────────────────
+        const bbQuestions = @json($bbQuestionsData);
 
-    document.querySelectorAll('.answer-input').forEach(input => {
-        input.addEventListener('change', function () {
-            answersCount++;
+        const bbExamTitle = @json($exam->title);
 
-            let timeSpent = Math.floor((Date.now() - startTime) / 1000);
-
-            fetch("{{ route('student.analyze') }}", {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    "X-CSRF-TOKEN": "{{ csrf_token() }}"
-                },
-                body: JSON.stringify({
-                    time: timeSpent,
-                    answers: answersCount
-                })
-            })
-                .then(res => res.json())
-                .then(data => {
-
-                    if (data.action === 'hint') {
-                        showHint(data.message);
-                    }
-
-                    if (data.action === 'harder') {
-                        alert(data.message);
-                    }
-
-                });
+        // Auto-start Blueberry exam mode when page loads
+        window.addEventListener('load', () => {
+            window.startBlueberryExam(bbQuestions, bbExamTitle);
         });
-    });
 
-    // 💡 عرض hint
-    function showHint(message) {
-        let div = document.createElement('div');
-        div.innerHTML = message;
-        div.style.position = "fixed";
-        div.style.bottom = "20px";
-        div.style.right = "20px";
-        div.style.background = "#ffc107";
-        div.style.padding = "15px";
-        div.style.borderRadius = "10px";
-        div.style.boxShadow = "0 5px 15px rgba(0,0,0,0.3)";
-
-        document.body.appendChild(div);
-
-        setTimeout(() => div.remove(), 3000);
-    }
-</script>
+        // Button: re-read the current question
+        function startVoiceExam() {
+            window.readCurrentQuestion();
+        }
+    </script>
+@endpush
