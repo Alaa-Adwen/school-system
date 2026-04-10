@@ -15,7 +15,8 @@ class Exam extends Model
         'start_time',
         'end_time',
         'status',
-        'total_marks'
+        'total_marks',
+        'duration',
     ];
 
     protected $casts = [

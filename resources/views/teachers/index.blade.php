@@ -103,6 +103,14 @@
 
                                 <td class="text-center">
                                     <div class="d-flex justify-content-center gap-2">
+                                        <!-- زر تعيين الطلاب -->
+                                        <a href="{{ route('teachers.assign', $teacher->id) }}"
+                                           class="btn btn-sm btn-outline-primary rounded-3"
+                                           data-bs-toggle="tooltip"
+                                           title="تعيين طلاب">
+                                            <i class="fas fa-user-friends me-1"></i>
+                                        </a>
+
                                         <!-- زر عرض التفاصيل -->
                                          <a href="{{ route('teachers.show', $teacher->id) }}"
                                            class="btn btn-action btn-view rounded-3"

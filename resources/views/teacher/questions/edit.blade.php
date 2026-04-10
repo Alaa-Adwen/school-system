@@ -25,8 +25,17 @@
 
             <div class="mb-3">
                 <label>الدرجة</label>
-                <input type="number" name="marks" class="form-control" value="{{ old('marks', $question->marks) }}"
-                    required>
+                <div class="d-flex align-items-center gap-2 mb-1">
+                    <span class="badge bg-info text-dark">
+                        المتبقي (بدون هذا السؤال): <strong>{{ $remainingMarks }}</strong> / {{ $exam->total_marks }}
+                    </span>
+                </div>
+                <input type="number" name="marks" id="marksInput" class="form-control @error('marks') is-invalid @enderror"
+                    min="1" max="{{ $remainingMarks }}" value="{{ old('marks', $question->marks) }}" required>
+                @error('marks')
+                    <div class="invalid-feedback">{{ $message }}</div>
+                @enderror
+                <div id="marksWarning" class="text-danger small mt-1" style="display:none;"></div>
             </div>
 
             {{-- MCQ Options --}}
@@ -81,6 +90,21 @@
     </div>
 
     <script>
+        const remaining = {{ $remainingMarks }};
+
+        document.getElementById('marksInput').addEventListener('input', function () {
+            const val = parseInt(this.value) || 0;
+            const warn = document.getElementById('marksWarning');
+            if (val > remaining) {
+                warn.textContent = `الدرجات المدخلة (${val}) تتجاوز المتبقي (${remaining})`;
+                warn.style.display = 'block';
+                this.classList.add('is-invalid');
+            } else {
+                warn.style.display = 'none';
+                this.classList.remove('is-invalid');
+            }
+        });
+
         function toggleDivs(type) {
             var mcq = document.getElementById('mcqOptions') || document.getElementById('mcqOptionsDiv');
             var tf = document.getElementById('trueFalseAnswer') || document.getElementById('trueFalseDiv');

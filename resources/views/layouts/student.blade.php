@@ -291,11 +291,12 @@
                         }, 1000);
 
                     } else if (data.action === 'next_question') {
-                        const idx = data.action_data?.question_index + 1;
-                        addMessage('assistant', `➡️ السؤال ${idx}`);
+                        const newIdx = data.action_data?.question_index;
+                        addMessage('assistant', `➡️ السؤال ${newIdx + 1}`);
                         if (data.action_data?.question_id && data.action_data?.answer) {
                             selectAnswer(data.action_data.question_id, data.action_data.answer);
                         }
+                        focusQuestion(newIdx);
 
                     } else if (data.action === 'select_answer') {
                         selectAnswer(data.action_data?.question_id, data.action_data?.answer);
@@ -312,11 +313,41 @@
                             addMessage('assistant', `✅ تم تسجيل الإجابة`);
                         }
 
+                    } else if (data.action === 'read_timer') {
+                        const secs = typeof window.examRemainingSeconds !== 'undefined'
+                            ? window.examRemainingSeconds : null;
+                        if (secs === null || secs <= 0) {
+                            fetch('http://127.0.0.1:5000/speak-arabic', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ text: 'لا يوجد عداد وقت لهذا الامتحان' })
+                            }).catch(() => {});
+                            addMessage('assistant', '⏱️ لا يوجد عداد وقت');
+                        } else {
+                            const h = Math.floor(secs / 3600);
+                            const m = Math.floor((secs % 3600) / 60);
+                            const s = secs % 60;
+                            let timeText = '';
+                            if (h > 0) timeText += `${h} ساعة و`;
+                            if (m > 0) timeText += `${m} دقيقة و`;
+                            if (s > 0 || (h === 0 && m === 0)) timeText += `${s} ثانية`;
+                            timeText = timeText.replace(/ و$/, '');
+                            fetch('http://127.0.0.1:5000/speak-arabic', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ text: `الوقت المتبقي: ${timeText}` })
+                            }).catch(() => {});
+                            addMessage('assistant', `⏱️ الوقت المتبقي: ${timeText}`);
+                        }
+
                     } else if (data.action === 'read_question') {
                         addMessage('assistant', '📖 جاري قراءة السؤال...');
+                        focusQuestion(data.action_data?.question_index ?? 0);
 
                     } else if (data.action === 'prev_question') {
-                        addMessage('assistant', `⬅️ السؤال ${data.action_data?.question_index + 1}`);
+                        const prevIdx = data.action_data?.question_index;
+                        addMessage('assistant', `⬅️ السؤال ${prevIdx + 1}`);
+                        focusQuestion(prevIdx);
 
                     } else if (data.action === 'submit_confirm') {
                         addMessage('assistant',
@@ -350,6 +381,27 @@
 
                 } catch (e) {}
             }, 1000);
+        }
+
+        // ── Scroll to a question card by its 0-based index ────────────────────────
+        function focusQuestion(index) {
+            const questions = window.bbQuestions;
+            if (!questions || index < 0 || index >= questions.length) return;
+
+            const qid = questions[index].id;
+            const card = document.getElementById('question-card-' + qid);
+            if (!card) return;
+
+            // Remove highlight from all cards
+            document.querySelectorAll('[id^="question-card-"]').forEach(c => {
+                c.style.outline = '';
+                c.style.boxShadow = '';
+            });
+
+            // Highlight + scroll
+            card.style.outline = '3px solid #2d6a9f';
+            card.style.boxShadow = '0 0 0 6px rgba(45,106,159,0.15)';
+            card.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }
 
         // ← extract shared helper so both poll handlers use it

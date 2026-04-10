@@ -36,13 +36,8 @@
                 <div class="row align-items-center">
                     <div class="col-md-8">
                         <div class="d-flex align-items-center mb-3">
-                            <h4 class="mb-0 text-white">
-                                <i class="fas fa-graduation-cap me-2"></i>
-                                مرحباً بك في
-                            </h4>
-                            <img src="{{ asset('images/image.png') }}" alt="شعار النظام" style="height: 40px; margin: 0 10px;">
+                            <h4 class="mb-0 text-white">إدارة المدرسة الذكي</h4>
                         </div>
-                        <h4 class="text-white mb-3">نظام إدارة المدرسة الهلال الخاصة</h4>
                         <p class="mb-0 text-white-50">
                             نظام متكامل لإدارة الطلاب، المعلمين، الصفوف الدراسية والتقييمات
                         </p>

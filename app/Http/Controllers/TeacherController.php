@@ -8,7 +8,11 @@ use App\Models\Student;
 use App\Models\StudentExam;
 use App\Models\Exam;
 use App\Models\Question;
+use App\Models\User;
+use App\Exports\TeacherStudentResultsExport;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Hash;
+use Maatwebsite\Excel\Facades\Excel;
 
 class TeacherController extends Controller
 {
@@ -22,7 +26,7 @@ class TeacherController extends Controller
         // 🎯 إذا المستخدم معلم → Dashboard
         if (auth()->user()->role == 'teacher') {
 
-            $teacher = \App\Models\Teacher::where('user_id', auth()->id())->first();
+            $teacher = Teacher::where('user_id', auth()->id())->first();
 
             if (!$teacher) {
                 abort(403, 'Teacher not found');
@@ -30,67 +34,50 @@ class TeacherController extends Controller
 
             $teacherId = $teacher->id;
 
-            // 📊 عدد الامتحانات
-            $examsCount = Exam::where('teacher_id', $teacherId)->count();
+            $examsCount     = Exam::where('teacher_id', $teacherId)->count();
+            $questionsCount = Question::whereHas('exam', fn($q) => $q->where('teacher_id', $teacherId))->count();
+            $studentsCount  = $teacher->students()->count();
 
-            // 📊 عدد الأسئلة
-            $questionsCount = Question::whereHas('exam', function ($q) use ($teacherId) {
-                $q->where('teacher_id', $teacherId);
-            })->count();
+            // Load all results with questions to compute percentage per attempt
+            $results = StudentExam::with(['exam.questions'])
+                ->whereHas('exam', fn($q) => $q->where('teacher_id', $teacherId))
+                ->get()
+                ->map(function ($se) {
+                    $maxScore = $se->exam ? $se->exam->questions->sum('marks') : 0;
+                    $se->pct  = $maxScore > 0 ? round(($se->total_score / $maxScore) * 100) : 0;
+                    return $se;
+                });
 
-            // ✅ جلب المعلم الصحيح
-            $teacher = Teacher::where('user_id', $teacherId)->first();
+            $total        = $results->count();
+            $averageScore = $total > 0 ? round($results->avg('pct')) : 0;
+            $excellent    = $results->filter(fn($r) => $r->pct >= 75)->count();
+            $average      = $results->filter(fn($r) => $r->pct >= 50 && $r->pct < 75)->count();
+            $weak         = $results->filter(fn($r) => $r->pct < 50)->count();
+            $passCount    = $results->filter(fn($r) => $r->pct >= 50)->count();
+            $passRate     = $total > 0 ? round($passCount / $total * 100) : 0;
 
-            // 📊 عدد الطلاب (محسّن)
-            $studentsCount = $teacher
-                ? Student::where('class_id', $teacher->class_id)->count()
-                : 0;
-
-            // 📊 نتائج الطلاب لهذا المعلم فقط
-            $results = StudentExam::whereHas('exam', function ($q) use ($teacherId) {
-                $q->where('teacher_id', $teacherId);
-            })->get();
-
-            // 📊 متوسط الأداء (آمن)
-            $averageScore = $results->count() > 0
-                ? $results->avg('total_score')
-                : 0;
-
-            // ✅ توزيع الأداء (حل المشكلة الأساسية)
-            $excellent = $results->where('total_score', '>=', 85)->count();
-            $average = $results->whereBetween('total_score', [50, 84])->count();
-            $weak = $results->where('total_score', '<', 50)->count();
-
-            // ⚠️ طلاب بحاجة دعم
-            $weakStudents = StudentExam::with('student')
-                ->whereHas('exam', function ($q) use ($teacherId) {
-                    $q->where('teacher_id', $teacherId);
+            // Weak students: lowest percentage attempts
+            $weakStudents = StudentExam::with(['exam.questions'])
+                ->whereHas('exam', fn($q) => $q->where('teacher_id', $teacherId))
+                ->get()
+                ->map(function ($se) {
+                    $maxScore        = $se->exam ? $se->exam->questions->sum('marks') : 0;
+                    $se->pct         = $maxScore > 0 ? round(($se->total_score / $maxScore) * 100) : 0;
+                    $se->studentName = optional(Student::find($se->student_id))->name ?? 'طالب';
+                    return $se;
                 })
-                ->where('total_score', '<', 50)
-                ->latest()
+                ->filter(fn($se) => $se->pct < 50)
+                ->sortBy('pct')
                 ->take(5)
-                ->get();
+                ->values();
 
-            // 📘 آخر الامتحانات
-            $latestExams = Exam::where('teacher_id', $teacherId)
-                ->latest()
-                ->take(5)
-                ->get();
-
-            // 🤖 AI تحليل ذكي
-            $aiMessage = $this->generateAIAdvice($averageScore, $weak);
+            $latestExams     = Exam::where('teacher_id', $teacherId)->latest()->take(5)->get();
+            $recommendations = $this->generateRecommendations($averageScore, $weak, $total, $passRate, $examsCount);
 
             return view('teacher.dashboard', compact(
-                'examsCount',
-                'questionsCount',
-                'studentsCount',
-                'averageScore',
-                'excellent',
-                'average',
-                'weak',
-                'weakStudents',
-                'latestExams',
-                'aiMessage'
+                'examsCount', 'questionsCount', 'studentsCount', 'averageScore',
+                'excellent', 'average', 'weak', 'weakStudents', 'latestExams',
+                'recommendations', 'passRate', 'total'
             ));
         }
 
@@ -133,11 +120,146 @@ class TeacherController extends Controller
     | 📊 تقارير الطلاب
     |--------------------------------------------------------------------------
     */
-    public function reports()
+    public function reports(Request $request)
     {
-        $results = StudentExam::with('student', 'exam')->latest()->get();
+        $teacher = Teacher::where('user_id', auth()->id())->firstOrFail();
 
-        return view('teacher.reports', compact('results'));
+        $query = StudentExam::with(['exam.questions'])
+            ->whereHas('exam', fn($q) => $q->where('teacher_id', $teacher->id));
+
+        // Filter by exam
+        if ($request->filled('exam_id')) {
+            $query->where('exam_id', $request->exam_id);
+        }
+
+        $results = $query->latest()->get()->map(function ($se) {
+            $se->studentName = optional(Student::find($se->student_id))->name ?? '—';
+            $se->maxScore    = $se->exam ? $se->exam->questions->sum('marks') : 0;
+            $se->percentage  = $se->maxScore > 0
+                ? round(($se->total_score / $se->maxScore) * 100)
+                : 0;
+            $se->grade = match (true) {
+                $se->percentage >= 90 => 'ممتاز',
+                $se->percentage >= 75 => 'جيد جداً',
+                $se->percentage >= 60 => 'جيد',
+                $se->percentage >= 50 => 'مقبول',
+                default               => 'ضعيف',
+            };
+            return $se;
+        });
+
+        $exams = Exam::where('teacher_id', $teacher->id)->orderBy('title')->get();
+
+        return view('teacher.reports', compact('results', 'exams'));
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | 📝 Essay Review
+    |--------------------------------------------------------------------------
+    */
+    public function essayIndex()
+    {
+        $teacher = Teacher::where('user_id', auth()->id())->firstOrFail();
+
+        // Student exams that have at least one essay answer
+        $studentExams = StudentExam::with(['exam', 'answers.question'])
+            ->whereHas('exam', fn($q) => $q->where('teacher_id', $teacher->id))
+            ->whereHas('answers', function ($q) {
+                $q->whereHas('question', fn($q2) => $q2->where('type', 'essay'))
+                  ->whereNotNull('answer_text')
+                  ->where('answer_text', '!=', '');
+            })
+            ->latest()
+            ->get()
+            ->map(function ($se) {
+                $se->studentName = optional(\App\Models\Student::find($se->student_id))->name ?? '—';
+                $essayAnswers = $se->answers->filter(
+                    fn($a) => $a->question && $a->question->type === 'essay' && !empty($a->answer_text)
+                );
+                $se->pendingCount  = $essayAnswers->where('reviewed', false)->count();
+                $se->reviewedCount = $essayAnswers->where('reviewed', true)->count();
+                $se->totalEssays   = $essayAnswers->count();
+                return $se;
+            });
+
+        return view('teacher.essays.index', compact('studentExams'));
+    }
+
+    public function essayReview(StudentExam $studentExam)
+    {
+        $teacher = Teacher::where('user_id', auth()->id())->firstOrFail();
+
+        // Ensure this exam belongs to the teacher
+        abort_if($studentExam->exam->teacher_id !== $teacher->id, 403);
+
+        $studentExam->load(['exam', 'answers.question']);
+        $studentName = optional(\App\Models\Student::find($studentExam->student_id))->name ?? '—';
+
+        $essayAnswers = $studentExam->answers->filter(
+            fn($a) => $a->question && $a->question->type === 'essay' && !empty($a->answer_text)
+        )->values();
+
+        return view('teacher.essays.review', compact('studentExam', 'essayAnswers', 'studentName'));
+    }
+
+    public function essayGrade(Request $request, \App\Models\StudentAnswer $answer)
+    {
+        $teacher = Teacher::where('user_id', auth()->id())->firstOrFail();
+
+        // Validate the answer belongs to this teacher's exam
+        abort_if(
+            $answer->studentExam->exam->teacher_id !== $teacher->id,
+            403
+        );
+
+        $request->validate([
+            'marks_awarded' => 'required|numeric|min:0|max:' . $answer->question->marks,
+        ]);
+
+        $answer->update([
+            'marks_awarded' => $request->marks_awarded,
+            'reviewed'      => true,
+        ]);
+
+        // Recalculate total_score for the student exam
+        $studentExam = $answer->studentExam;
+        $total = $studentExam->answers()->sum('marks_awarded');
+        $studentExam->update(['total_score' => $total]);
+
+        return back()->with('success', 'تم تقييم الإجابة بنجاح');
+    }
+
+    public function exportReports(Request $request)
+    {
+        $teacher = Teacher::where('user_id', auth()->id())->firstOrFail();
+
+        $query = StudentExam::with(['exam.questions'])
+            ->whereHas('exam', fn($q) => $q->where('teacher_id', $teacher->id));
+
+        if ($request->filled('exam_id')) {
+            $query->where('exam_id', $request->exam_id);
+        }
+
+        $results = $query->latest()->get()->map(function ($se) {
+            $se->studentName = optional(Student::find($se->student_id))->name ?? '—';
+            $se->maxScore    = $se->exam ? $se->exam->questions->sum('marks') : 0;
+            $se->percentage  = $se->maxScore > 0
+                ? round(($se->total_score / $se->maxScore) * 100)
+                : 0;
+            $se->grade = match (true) {
+                $se->percentage >= 90 => 'ممتاز',
+                $se->percentage >= 75 => 'جيد جداً',
+                $se->percentage >= 60 => 'جيد',
+                $se->percentage >= 50 => 'مقبول',
+                default               => 'ضعيف',
+            };
+            return $se;
+        });
+
+        $filename = 'نتائج_الطلاب_' . now()->format('Y-m-d') . '.xlsx';
+
+        return Excel::download(new TeacherStudentResultsExport($results), $filename);
     }
 
     /*
@@ -145,21 +267,65 @@ class TeacherController extends Controller
     | 🤖 AI تحليل ذكي
     |--------------------------------------------------------------------------
     */
-    private function generateAIAdvice($averageScore, $weakCount)
+    private function generateRecommendations($avgScore, $weakCount, $total, $passRate, $examsCount): array
     {
-        if ($averageScore < 50) {
-            return "⚠️ مستوى الطلاب منخفض، يفضل تبسيط المحتوى واستخدام وسائل بصرية.";
+        $recs = [];
+
+        if ($total === 0) {
+            $recs[] = ['type' => 'info',    'icon' => 'fa-info-circle',      'text' => 'لا توجد بيانات كافية بعد. انشر امتحاناً وانتظر تسليم الطلاب لعرض التوصيات.'];
+            return $recs;
         }
 
-        if ($weakCount > 5) {
-            return "💡 يوجد عدد من الطلاب بحاجة دعم، حاول إعطاء تمارين إضافية.";
+        // Average score
+        if ($avgScore < 50) {
+            $recs[] = ['type' => 'danger',  'icon' => 'fa-exclamation-triangle', 'text' => 'متوسط الدرجات منخفض جداً (' . round($avgScore) . '%). يُنصح بمراجعة شاملة للمحتوى وتبسيط المفاهيم الأساسية واستخدام أمثلة توضيحية.'];
+        } elseif ($avgScore < 65) {
+            $recs[] = ['type' => 'warning', 'icon' => 'fa-chart-line',          'text' => 'المتوسط (' . round($avgScore) . '%) دون المستوى المستهدف. حاول تنويع أساليب الشرح وإضافة أنشطة تفاعلية للتعزيز.'];
+        } elseif ($avgScore < 80) {
+            $recs[] = ['type' => 'info',    'icon' => 'fa-thumbs-up',           'text' => 'أداء جيد بمتوسط ' . round($avgScore) . '%. يمكن رفع المستوى بتقديم تحديات إضافية للطلاب المتقدمين.'];
+        } else {
+            $recs[] = ['type' => 'success', 'icon' => 'fa-trophy',              'text' => 'أداء ممتاز بمتوسط ' . round($avgScore) . '%. استمر بنفس المنهجية وشجّع الطلاب على التعمق في المادة.'];
         }
 
-        if ($averageScore < 75) {
-            return "🙂 الأداء متوسط، حاول تنويع طرق الشرح.";
+        // Pass rate
+        if ($passRate < 60) {
+            $recs[] = ['type' => 'danger',  'icon' => 'fa-user-times',          'text' => 'نسبة النجاح ' . $passRate . '% فقط. يُقترح إجراء جلسات مراجعة جماعية قبل الامتحان القادم وتوفير ملاحظات مكتوبة لكل طالب.'];
+        } elseif ($passRate < 80) {
+            $recs[] = ['type' => 'warning', 'icon' => 'fa-users',               'text' => 'نسبة النجاح ' . $passRate . '%. ركّز على الطلاب الذين يقتربون من حد النجاح بدعم فردي إضافي.'];
         }
 
-        return "🔥 أداء ممتاز! استمر بنفس الأسلوب.";
+        // Weak students
+        if ($weakCount >= 5) {
+            $recs[] = ['type' => 'warning', 'icon' => 'fa-hand-holding-heart',  'text' => 'يوجد ' . $weakCount . ' طالب بأداء ضعيف. يُنصح بتنظيم مجموعات دعم صغيرة وتخصيص وقت إضافي لهم.'];
+        } elseif ($weakCount > 0) {
+            $recs[] = ['type' => 'info',    'icon' => 'fa-user-check',          'text' => 'يوجد ' . $weakCount . ' طالب يحتاج متابعة فردية. تواصل معهم مباشرة لفهم نقاط ضعفهم.'];
+        }
+
+        // Exams count
+        if ($examsCount < 2) {
+            $recs[] = ['type' => 'info',    'icon' => 'fa-file-alt',            'text' => 'عدد الامتحانات قليل. إضافة امتحانات قصيرة ودورية تساعد على تتبع التقدم وتعزيز المراجعة المستمرة.'];
+        }
+
+        return $recs;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | 🔗 Teacher-Student Assignment
+    |--------------------------------------------------------------------------
+    */
+    public function assignStudentsForm(Teacher $teacher)
+    {
+        $allStudents = Student::orderBy('name')->get();
+        $assignedIds = $teacher->students()->pluck('students.id')->toArray();
+        return view('teachers.assign', compact('teacher', 'allStudents', 'assignedIds'));
+    }
+
+    public function assignStudentsSave(Request $request, Teacher $teacher)
+    {
+        $teacher->students()->sync($request->input('student_ids', []));
+        return redirect()->route('teachers.index')
+            ->with('success', 'تم تحديث الطلاب المرتبطين بالمعلم ' . $teacher->name);
     }
 
     /*
@@ -177,18 +343,27 @@ class TeacherController extends Controller
     public function store(Request $request)
     {
         $request->validate([
-            'name' => 'required',
-            'national_id' => 'required|unique:teachers,national_id',
-            'job_number' => 'nullable|unique:teachers,job_number',
+            'name'           => 'required',
+            'national_id'    => 'required|unique:teachers,national_id|unique:users,email',
+            'job_number'     => 'nullable|unique:teachers,job_number',
             'specialization' => 'required',
-            'subject_id' => 'required|exists:subjects,id',
-            'tasks' => 'nullable|string',
-            'task_date' => 'nullable|date',
+            'subject_id'     => 'required|exists:subjects,id',
+            'tasks'          => 'nullable|string',
+            'task_date'      => 'nullable|date',
         ]);
 
-        Teacher::create($request->all());
+        // 👤 Create login account for the teacher
+        $user = User::create([
+            'name'     => $request->name,
+            'email'    => $request->national_id,
+            'password' => Hash::make($request->national_id),
+            'role'     => 'teacher',
+        ]);
 
-        return redirect()->route('teachers.index')->with('success', 'تم إضافة المعلم بنجاح');
+        Teacher::create(array_merge($request->except('_token'), ['user_id' => $user->id]));
+
+        return redirect()->route('teachers.index')
+            ->with('success', 'تم إضافة المعلم. بيانات الدخول: رقم الهوية ' . $request->national_id . ' وكلمة المرور رقم الهوية.');
     }
 
     public function show(Teacher $teacher)

@@ -8,7 +8,9 @@ use App\Models\SchoolClass;
 use App\Models\Course;
 use App\Models\Exam;
 use App\Models\StudentExam;
+use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Hash;
 
 class StudentController extends Controller
 {
@@ -160,12 +162,13 @@ class StudentController extends Controller
     public function store(Request $request)
     {
         $request->validate([
-            'name' => 'required',
-            'national_id' => 'required|unique:students,national_id',
-            'gender' => 'required',
-            'birth_date' => 'required|date',
-            'semester_id' => 'required|exists:semesters,id',
-            'class_id' => 'required|exists:classes,id',
+            'name'            => 'required',
+            'national_id'     => 'required|unique:students,national_id',
+            'academic_number' => 'required|unique:students,academic_number|unique:users,email',
+            'gender'          => 'required',
+            'birth_date'      => 'required|date',
+            'semester_id'     => 'required|exists:semesters,id',
+            'class_id'        => 'required|exists:classes,id',
         ]);
 
         // 🧠 بيانات أولية
@@ -199,26 +202,36 @@ class StudentController extends Controller
         // 💾 حفظ الطالب
         $student = new Student();
 
-        $student->name = $request->name;
-        $student->national_id = $request->national_id;
-        $student->gender = $request->gender;
-        $student->birth_date = $request->birth_date;
-        $student->semester_id = $request->semester_id;
-        $student->class_id = $request->class_id;
+        // 👤 Create login account for the student
+        $user = User::create([
+            'name'     => $request->name,
+            'email'    => $request->academic_number,
+            'password' => Hash::make($request->national_id),
+            'role'     => 'student',
+        ]);
+
+        $student->name            = $request->name;
+        $student->national_id     = $request->national_id;
+        $student->academic_number = $request->academic_number;
+        $student->user_id         = $user->id;
+        $student->gender          = $request->gender;
+        $student->birth_date      = $request->birth_date;
+        $student->semester_id     = $request->semester_id;
+        $student->class_id        = $request->class_id;
 
         // 🧠 AI
-        $student->learning_level = $level;
+        $student->learning_level  = $level;
         $student->disability_type = $disability;
 
         // 📊 بيانات التحليل
         $student->response_time = $response_time;
-        $student->accuracy = $accuracy;
-        $student->error_rate = $error_rate;
+        $student->accuracy      = $accuracy;
+        $student->error_rate    = $error_rate;
 
         $student->save();
 
         return redirect()->route('students.index')
-            ->with('success', 'تم إضافة الطالب وتحليل حالته بالذكاء الاصطناعي 🤖');
+            ->with('success', 'تم إضافة الطالب. بيانات الدخول: الرقم الأكاديمي ' . $request->academic_number . ' وكلمة المرور رقم الهوية.');
     }
 
     /*

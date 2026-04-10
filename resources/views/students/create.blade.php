@@ -45,6 +45,23 @@
                     </div>
 
                     <div class="col-md-6 mb-3">
+                        <label for="academic_number" class="form-label">الرقم الأكاديمي <span class="text-danger">*</span></label>
+                        <div class="input-group">
+                            <span class="input-group-text bg-primary text-white">
+                                <i class="fas fa-hashtag"></i>
+                            </span>
+                            <input type="text" class="form-control @error('academic_number') is-invalid @enderror"
+                                   id="academic_number" name="academic_number"
+                                   value="{{ old('academic_number') }}" required
+                                   placeholder="الرقم الأكاديمي (يُستخدم لتسجيل الدخول)">
+                            @error('academic_number')
+                                <div class="invalid-feedback">{{ $message }}</div>
+                            @enderror
+                        </div>
+                        <small class="text-muted">كلمة المرور: رقم الهوية الوطنية</small>
+                    </div>
+
+                    <div class="col-md-6 mb-3">
                         <label for="name" class="form-label">الاسم الكامل <span class="text-danger">*</span></label>
                         <div class="input-group">
                             <span class="input-group-text bg-primary text-white">

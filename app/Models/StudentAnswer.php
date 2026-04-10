@@ -13,6 +13,11 @@ class StudentAnswer extends Model
         'question_id',
         'answer_text',
         'marks_awarded',
+        'reviewed',
+    ];
+
+    protected $casts = [
+        'reviewed' => 'boolean',
     ];
 
     public function studentExam()

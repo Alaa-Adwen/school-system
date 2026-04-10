@@ -20,7 +20,13 @@
 
         <div class="mb-3">
             <label>إجمالي الدرجات</label>
-            <input type="number" name="total_marks" class="form-control" value="{{ old('total_marks', $exam->total_marks) }}" required>
+            <input type="number" name="total_marks" class="form-control" value="{{ old('total_marks', $exam->total_marks) }}" min="1" required>
+        </div>
+
+        <div class="mb-3">
+            <label>مدة الامتحان (بالدقائق) <span class="text-muted small">— اتركه فارغاً لعدم تحديد وقت</span></label>
+            <input type="number" name="duration" class="form-control" min="1" max="300"
+                   value="{{ old('duration', $exam->duration) }}" placeholder="مثال: 60">
         </div>
 
         <div class="mb-3">

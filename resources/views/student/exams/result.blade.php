@@ -42,17 +42,21 @@
     @foreach ($answers as $index => $answer)
         @php
             $question = $answer->question;
+            $isPendingReview = $question->type === 'essay'
+                && !$answer->reviewed
+                && !empty($answer->answer_text);
             $isCorrect = $answer->marks_awarded > 0;
             $opts = is_array($question->options) ? $question->options : json_decode($question->options, true);
-            $labels = ['أ', 'ب', 'ج', 'د', 'هـ'];
+            $keyLabels = ['A' => 'أ', 'B' => 'ب', 'C' => 'ج', 'D' => 'د', 'E' => 'هـ'];
+            $borderColor = $isPendingReview ? '#f59e0b' : ($isCorrect ? '#16a34a' : '#dc2626');
         @endphp
-        <div class="card mb-3 shadow-sm" style="border-right: 4px solid {{ $isCorrect ? '#16a34a' : '#dc2626' }};">
+        <div class="card mb-3 shadow-sm" style="border-right: 4px solid {{ $borderColor }};">
             <div class="card-body">
 
                 <div class="d-flex align-items-start gap-3 mb-2">
                     <span class="badge rounded-pill"
-                        style="background:{{ $isCorrect ? '#16a34a' : '#dc2626' }}; padding:6px 12px;">
-                        {{ $isCorrect ? '✓' : '✗' }}
+                        style="background:{{ $borderColor }}; padding:6px 12px;">
+                        {{ $isPendingReview ? '⏳' : ($isCorrect ? '✓' : '✗') }}
                     </span>
                     <p class="mb-0 fw-semibold" style="font-size:15px; line-height:1.7;">
                         {{ $question->question_text }}
@@ -60,14 +64,14 @@
                 </div>
 
                 {{-- MCQ Options --}}
-                @if ($question->type === 'mcq' && !empty($opts))
+                @if (!empty($opts))
                     <div class="me-4 mb-3">
                         @foreach ($opts as $i => $opt)
                             @php
-                                $label = $labels[$i] ?? $i + 1;
-                                $isStudentAnswer = strtolower(trim($answer->answer_text)) === strtolower(trim($opt));
-                                $isCorrectAnswer =
-                                    strtolower(trim($question->correct_answer)) === strtolower(trim($opt));
+                                $label = $keyLabels[$i] ?? $i;
+                                // correct_answer and answer_text both store the key (A/B/C/D)
+                                $isStudentAnswer = strtolower(trim($answer->answer_text)) === strtolower(trim($i));
+                                $isCorrectAnswer = strtolower(trim($question->correct_answer)) === strtolower(trim($i));
                             @endphp
                             <div class="d-flex align-items-center gap-2 mb-1 px-2 py-1 rounded"
                                 style="
@@ -88,25 +92,40 @@
 
                 {{-- Answer Summary --}}
                 <div class="me-4">
-                    <div class="small text-muted mb-1">
-                        إجابتك:
-                        <span class="fw-semibold" style="color:{{ $isCorrect ? '#16a34a' : '#dc2626' }};">
-                            {{ $answer->answer_text ?: '(لا توجد إجابة)' }}
-                        </span>
-                    </div>
-                    @if (!$isCorrect)
-                        <div class="small text-muted">
-                            الإجابة الصحيحة:
-                            <span class="fw-semibold text-success">
-                                {{ $question->correct_answer }}
+                    @if($isPendingReview)
+                        <div class="alert alert-warning py-2 mb-1">
+                            <i class="fas fa-hourglass-half me-1"></i>
+                            <strong>يتم مراجعتها</strong> — سيتم تقييم إجابتك من قِبل المعلم قريباً
+                        </div>
+                        <div class="small text-muted mb-1">
+                            إجابتك:
+                            <span class="fw-semibold text-dark">{{ $answer->answer_text }}</span>
+                        </div>
+                    @else
+                        <div class="small text-muted mb-1">
+                            إجابتك:
+                            <span class="fw-semibold" style="color:{{ $isCorrect ? '#16a34a' : '#dc2626' }};">
+                                {{ $answer->answer_text ?: '(لا توجد إجابة)' }}
                             </span>
                         </div>
+                        @if (!$isCorrect && $question->type !== 'essay')
+                            <div class="small text-muted">
+                                الإجابة الصحيحة:
+                                <span class="fw-semibold text-success">
+                                    {{ $question->correct_answer }}
+                                </span>
+                            </div>
+                        @endif
                     @endif
                 </div>
 
                 <div class="text-end">
-                    <small style="color:{{ $isCorrect ? '#16a34a' : '#dc2626' }};">
-                        {{ $answer->marks_awarded }} / {{ $question->marks }} درجة
+                    <small style="color:{{ $borderColor }};">
+                        @if($isPendingReview)
+                            — / {{ $question->marks }} درجة (قيد المراجعة)
+                        @else
+                            {{ $answer->marks_awarded }} / {{ $question->marks }} درجة
+                        @endif
                     </small>
                 </div>
 
@@ -129,15 +148,19 @@
         $bbAnswersData = $answers->map(function ($a) {
             $q = $a->question;
             $opts = is_array($q->options) ? $q->options : json_decode($q->options, true);
+            $isPendingReview = $q->type === 'essay'
+                && !$a->reviewed
+                && !empty($a->answer_text);
             return [
-                'question_text' => $q->question_text,
-                'question_type' => $q->type,
-                'options' => $opts ?? [],
-                'student_answer' => $a->answer_text ?? '',
-                'correct_answer' => $q->correct_answer,
-                'marks_awarded' => $a->marks_awarded,
-                'marks_total' => $q->marks,
-                'is_correct' => $a->marks_awarded > 0,
+                'question_text'     => $q->question_text,
+                'question_type'     => $q->type,
+                'options'           => $opts ?? [],
+                'student_answer'    => $a->answer_text ?? '',
+                'correct_answer'    => $q->correct_answer,
+                'marks_awarded'     => $a->marks_awarded,
+                'marks_total'       => $q->marks,
+                'is_correct'        => $a->marks_awarded > 0,
+                'is_pending_review' => $isPendingReview,
             ];
         })->values();
     @endphp

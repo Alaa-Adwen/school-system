@@ -9,10 +9,19 @@
             <span class="badge bg-primary me-2">{{ $exam->subject->name ?? 'الاختبار' }}</span>
             <span class="badge bg-secondary">{{ $questions->count() }} سؤال</span>
         </div>
-        <button type="button" class="btn btn-sm" style="background:#1e3a5f; color:white; border-radius:20px;"
-            onclick="startVoiceExam()">
-            <i class="fas fa-microphone me-1"></i> قراءة بالصوت مع بلوبيري
-        </button>
+        <div class="d-flex align-items-center gap-2">
+            @if($exam->duration)
+                <div id="exam-timer" class="badge fs-6 px-3 py-2"
+                     style="background:#1e3a5f; color:white; border-radius:12px; min-width:90px;">
+                    <i class="fas fa-clock me-1"></i>
+                    <span id="timer-display">{{ gmdate('H:i:s', $exam->duration * 60) }}</span>
+                </div>
+            @endif
+            <button type="button" class="btn btn-sm" style="background:#1e3a5f; color:white; border-radius:20px;"
+                onclick="startVoiceExam()">
+                <i class="fas fa-microphone me-1"></i> قراءة بالصوت مع بلوبيري
+            </button>
+        </div>
     </div>
 
     <form id="exam-form" method="POST" action="{{ route('student.exams.submit', $exam->id) }}">
@@ -34,26 +43,37 @@
 
                     <div class="me-4">
 
+                        {{-- Resolve effective type: detect true_false from correct_answer when type defaulted to mcq --}}
+                        @php
+                            $options = is_array($question->options)
+                                ? $question->options
+                                : (json_decode($question->options, true) ?? []);
+                            $keyLabels = ['A' => 'أ', 'B' => 'ب', 'C' => 'ج', 'D' => 'د', 'E' => 'هـ'];
+                            $effectiveType = $question->type;
+                            if ($effectiveType === 'mcq' && empty($options) && in_array($question->correct_answer, ['true', 'false', null])) {
+                                $effectiveType = empty($options) && $question->correct_answer !== null ? 'true_false' : 'essay';
+                            }
+                            // Force true_false if correct_answer is true/false and no options
+                            if (empty($options) && in_array($question->correct_answer, ['true', 'false'])) {
+                                $effectiveType = 'true_false';
+                            }
+                        @endphp
+
                         {{-- MCQ --}}
-                        @if ($question->type === 'mcq')
-                            @php
-                                $options = is_array($question->options)
-                                    ? $question->options
-                                    : (json_decode($question->options, true) ?? []);
-                                $labels = ['أ', 'ب', 'ج', 'د', 'هـ'];
-                            @endphp
+                        @if ($effectiveType === 'mcq' && !empty($options))
                             @foreach ($options as $i => $option)
                                 <div class="form-check mb-2">
+                                    {{-- value = key (A/B/C/D) so it matches correct_answer in DB --}}
                                     <input class="form-check-input" type="radio" name="question_{{ $question->id }}"
-                                        id="q{{ $question->id }}_opt{{ $i }}" value="{{ $option }}">
+                                        id="q{{ $question->id }}_opt{{ $i }}" value="{{ $i }}">
                                     <label class="form-check-label" for="q{{ $question->id }}_opt{{ $i }}">
-                                        <strong>{{ $labels[$i] ?? $i + 1 }}.</strong> {{ $option }}
+                                        <strong>{{ $keyLabels[$i] ?? $i }}.</strong> {{ $option }}
                                     </label>
                                 </div>
                             @endforeach
 
                             {{-- True/False --}}
-                        @elseif($question->type === 'true_false')
+                        @elseif($effectiveType === 'true_false')
                             <div class="d-flex gap-3">
                                 <div class="form-check">
                                     <input class="form-check-input" type="radio" name="question_{{ $question->id }}"
@@ -107,29 +127,88 @@
     @php
         $bbQuestionsData = $questions->map(function ($q) {
             $opts = is_array($q->options) ? $q->options : json_decode($q->options, true);
+            $opts = $opts ?? [];
+            // Resolve effective type so Blueberry reads it correctly
+            $type = $q->type;
+            if (empty($opts) && in_array($q->correct_answer, ['true', 'false'])) {
+                $type = 'true_false';
+            }
             return [
-                'id' => $q->id,
-                'text' => $q->question_text,
-                'type' => $q->type,
-                'options' => $opts ?? [],
-                'marks' => $q->marks,
+                'id'      => $q->id,
+                'text'    => $q->question_text,
+                'type'    => $type,
+                'options' => $opts,
+                'marks'   => $q->marks,
             ];
         })->values();
     @endphp
     <script>
         // ── Build questions payload for Blueberry ──────────────────────────────────
         const bbQuestions = @json($bbQuestionsData);
+        window.bbQuestions = bbQuestions;   // expose for layout navigation handler
 
         const bbExamTitle = @json($exam->title);
 
         // Auto-start Blueberry exam mode when page loads
         window.addEventListener('load', () => {
             window.startBlueberryExam(bbQuestions, bbExamTitle);
+            // Highlight the first question on load
+            if (typeof focusQuestion === 'function') focusQuestion(0);
         });
 
         // Button: re-read the current question
         function startVoiceExam() {
             window.readCurrentQuestion();
         }
+
+        @if($exam->duration)
+        // ── Persistent countdown timer ─────────────────────────────────────────────
+        (function () {
+            const DURATION_MS = {{ $exam->duration * 60 * 1000 }};
+            const STORAGE_KEY = 'exam_end_{{ $exam->id }}';
+            const display     = document.getElementById('timer-display');
+            const timerBadge  = document.getElementById('exam-timer');
+
+            // Reuse existing deadline on reload; start fresh on first visit
+            let endTime = parseInt(localStorage.getItem(STORAGE_KEY) || '0', 10);
+            if (!endTime || endTime < Date.now()) {
+                endTime = Date.now() + DURATION_MS;
+                localStorage.setItem(STORAGE_KEY, endTime);
+            }
+
+            function fmt(ms) {
+                const s   = Math.max(0, Math.ceil(ms / 1000));
+                const h   = Math.floor(s / 3600);
+                const m   = Math.floor((s % 3600) / 60);
+                const sec = s % 60;
+                if (h > 0)
+                    return String(h).padStart(2,'0') + ':' + String(m).padStart(2,'0') + ':' + String(sec).padStart(2,'0');
+                return String(m).padStart(2,'0') + ':' + String(sec).padStart(2,'0');
+            }
+
+            function submitNow() {
+                localStorage.removeItem(STORAGE_KEY);
+                document.getElementById('exam-form').submit();
+            }
+
+            const tick = setInterval(function () {
+                const remaining = endTime - Date.now();
+                window.examRemainingSeconds = Math.max(0, Math.ceil(remaining / 1000));
+                display.textContent = fmt(remaining);
+
+                if (remaining <= 60000) {
+                    timerBadge.style.background = '#dc2626';
+                } else if (remaining <= 300000) {
+                    timerBadge.style.background = '#d97706';
+                }
+
+                if (remaining <= 0) {
+                    clearInterval(tick);
+                    display.textContent = '00:00';
+                    submitNow();
+                }
+            }, 500);
+        })();
+        @endif
     </script>
 @endpush

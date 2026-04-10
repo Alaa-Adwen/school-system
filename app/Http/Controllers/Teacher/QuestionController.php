@@ -17,7 +17,9 @@ class QuestionController extends Controller
 
     public function create(Exam $exam)
     {
-        return view('teacher.questions.create', compact('exam'));
+        $usedMarks      = $exam->questions()->sum('marks');
+        $remainingMarks = $exam->total_marks - $usedMarks;
+        return view('teacher.questions.create', compact('exam', 'remainingMarks'));
     }
 
     public function store(Request $request, Exam $exam)
@@ -25,10 +27,19 @@ class QuestionController extends Controller
         $data = $request->validate([
             'question_text'  => 'required|string',
             'type'           => 'required|in:mcq,true_false,essay',
-            'marks'          => 'required|integer',
+            'marks'          => 'required|integer|min:1',
             'correct_answer' => 'nullable|string',
             'options'        => 'nullable|array',
         ]);
+
+        $usedMarks      = $exam->questions()->sum('marks');
+        $remainingMarks = $exam->total_marks - $usedMarks;
+
+        if ($data['marks'] > $remainingMarks) {
+            return back()->withInput()->withErrors([
+                'marks' => "الدرجات المدخلة ({$data['marks']}) تتجاوز المتبقي ({$remainingMarks}) من إجمالي درجات الامتحان ({$exam->total_marks})",
+            ]);
+        }
 
         if ($data['type'] !== 'mcq') {
             $data['options'] = null;
@@ -47,7 +58,10 @@ class QuestionController extends Controller
 
     public function edit(Question $question)
     {
-        return view('teacher.questions.edit', compact('question'));
+        $exam           = $question->exam;
+        $usedMarks      = $exam->questions()->where('id', '!=', $question->id)->sum('marks');
+        $remainingMarks = $exam->total_marks - $usedMarks;
+        return view('teacher.questions.edit', compact('question', 'exam', 'remainingMarks'));
     }
 
     public function update(Request $request, Question $question)
@@ -55,10 +69,20 @@ class QuestionController extends Controller
         $data = $request->validate([
             'question_text'  => 'required|string',
             'type'           => 'required|in:mcq,true_false,essay',
-            'marks'          => 'required|integer',
+            'marks'          => 'required|integer|min:1',
             'correct_answer' => 'nullable|string',
             'options'        => 'nullable|array',
         ]);
+
+        $exam           = $question->exam;
+        $usedMarks      = $exam->questions()->where('id', '!=', $question->id)->sum('marks');
+        $remainingMarks = $exam->total_marks - $usedMarks;
+
+        if ($data['marks'] > $remainingMarks) {
+            return back()->withInput()->withErrors([
+                'marks' => "الدرجات المدخلة ({$data['marks']}) تتجاوز المتبقي ({$remainingMarks}) من إجمالي درجات الامتحان ({$exam->total_marks})",
+            ]);
+        }
 
         if ($data['type'] !== 'mcq') {
             $data['options'] = null;

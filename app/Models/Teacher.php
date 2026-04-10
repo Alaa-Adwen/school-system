@@ -17,6 +17,7 @@ class Teacher extends Model
         'class_id',
         'tasks',
         'task_date',
+        'user_id',
     ];
 
     protected $casts = [
@@ -35,5 +36,15 @@ class Teacher extends Model
     public function class()
     {
         return $this->belongsTo(\App\Models\SchoolClass::class, 'class_id');
+    }
+
+    public function students()
+    {
+        return $this->belongsToMany(Student::class, 'teacher_student');
+    }
+
+    public function user()
+    {
+        return $this->belongsTo(\App\Models\User::class);
     }
 }

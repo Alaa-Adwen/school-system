@@ -172,6 +172,12 @@
                     </a>
                 </li>
 
+                <li>
+                    <a href="{{ route('teacher.essays.index') }}">
+                        <i class="fas fa-pen-alt"></i> مراجعة المقالية
+                    </a>
+                </li>
+
             @endif
 
             <!-- Student -->

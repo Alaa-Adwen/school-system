@@ -131,7 +131,8 @@ PAGE_HELP = {
         "تحدث بإجابتك مباشرة للأسئلة المقالية. "
         "قل التالي أو السابق للتنقل. "
         "قل سلم لتسليم الامتحان. "
-        "قل أين أنا لمعرفة رقم السؤال الحالي."
+        "قل أين أنا لمعرفة رقم السؤال الحالي. "
+        "قل كم الوقت المتبقي لمعرفة الوقت."
     ),
     'results_list': (
         "أنت في صفحة النتائج. "
@@ -253,8 +254,10 @@ def _read_question_text(q, number):
                 label = labels[i] if i < len(labels) else str(i + 1)
                 text += f"، {label}: {val}"
         elif isinstance(opts, dict):
+            arabic_labels = {'A': 'أ', 'B': 'ب', 'C': 'ج', 'D': 'د', 'E': 'هـ'}
             for key, val in opts.items():
-                text += f"، {key}: {val}"
+                label = arabic_labels.get(key.upper(), key)
+                text += f"، {label}: {val}"
     elif q['type'] == 'true_false':
         text += "، الخيارات: صح أو خطأ"
     elif q['type'] in ('essay', 'open'):
@@ -335,18 +338,8 @@ def _select_answer(current_q, letter, idx, questions, query):
     exam_state['pending_submit_confirm'] = False
     qid = current_q['id']
 
-    # For MCQ: resolve letter (A/B/C/D) → actual option text so the HTML radio matches
+    # Radio values are the option keys (A/B/C/D) which match correct_answer in DB
     actual_answer = letter
-    if current_q['type'] == 'mcq':
-        letter_to_index = {'A': 0, 'B': 1, 'C': 2, 'D': 3, 'E': 4}
-        opts = current_q.get('options', [])
-        opt_idx = letter_to_index.get(letter, -1)
-        if isinstance(opts, list) and 0 <= opt_idx < len(opts):
-            actual_answer = opts[opt_idx]
-        elif isinstance(opts, dict):
-            vals = list(opts.values())
-            actual_answer = vals[opt_idx] if 0 <= opt_idx < len(vals) else letter
-
     exam_state['answers'][qid] = actual_answer
     speak_arabic(f"تم اختيار {letter}")
 
@@ -487,6 +480,11 @@ def handle_exam_command(query):
             "قل سلم لتسليم الامتحان."
         )
         return {'query': query, 'route': None, 'action': None}
+
+    timer_keywords = ['الوقت', 'كم الوقت', 'كم وقت', 'الوقت المتبقي', 'كم باقي',
+                      'كم دقيقه', 'كم دقيقة', 'باقي كم', 'متى ينتهي', 'الوقت المتبقي']
+    if any(k in q for k in timer_keywords):
+        return {'query': query, 'route': None, 'action': 'read_timer'}
 
     where_keywords = ['رقم السؤال', 'كم سؤال', 'اين انا', 'السؤال الحالي', 'وين انا']
     if any(k in q for k in where_keywords):

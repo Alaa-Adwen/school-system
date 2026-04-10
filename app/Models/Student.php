@@ -11,6 +11,8 @@ class Student extends Model
 
     protected $fillable = [
         'national_id',
+        'academic_number',
+        'user_id',
         'name',
         'gender',
         'birth_date',
@@ -25,7 +27,7 @@ class Student extends Model
         'academic_year',
         'transferred_from',
         'transferred_to',
-        'report_image'
+        'report_image',
     ];
 
 
@@ -49,5 +51,10 @@ class Student extends Model
     public function courses()
     {
         return $this->belongsToMany(Course::class, 'enrollments');
+    }
+
+    public function teachers()
+    {
+        return $this->belongsToMany(Teacher::class, 'teacher_student');
     }
 }

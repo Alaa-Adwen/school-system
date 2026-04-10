@@ -104,6 +104,8 @@ Route::middleware(['auth', 'role:admin'])->group(function () {
     Route::resource('/students', StudentController::class);
     Route::resource('/subjects', SubjectController::class);
     Route::resource('/teachers', TeacherController::class);
+    Route::get('/teachers/{teacher}/assign', [TeacherController::class, 'assignStudentsForm'])->name('teachers.assign');
+    Route::post('/teachers/{teacher}/assign', [TeacherController::class, 'assignStudentsSave'])->name('teachers.assign.save');
     Route::resource('/evaluations', TeacherStudentEvaluationController::class);
     Route::resource('/semesters', \App\Http\Controllers\SemesterController::class);
     Route::resource('/grades', \App\Http\Controllers\GradeController::class);
@@ -153,6 +155,11 @@ Route::middleware(['auth', 'role:teacher'])
 
         Route::get('/students', [TeacherController::class, 'students'])->name('students');
         Route::get('/reports', [TeacherController::class, 'reports'])->name('reports');
+        Route::get('/reports/export', [TeacherController::class, 'exportReports'])->name('reports.export');
+
+        Route::get('/essays', [TeacherController::class, 'essayIndex'])->name('essays.index');
+        Route::get('/essays/{studentExam}', [TeacherController::class, 'essayReview'])->name('essays.review');
+        Route::post('/essays/grade/{answer}', [TeacherController::class, 'essayGrade'])->name('essays.grade');
     });
 
 /*

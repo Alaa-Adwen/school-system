@@ -26,7 +26,13 @@ class ExamController extends Controller
             return "❌ لا يوجد طالب";
         }
 
-        $exams = Exam::where('class_id', $student->class_id)->get();
+        // Show only exams from teachers assigned to this student
+        $teacherIds = $student->teachers()->pluck('teachers.id');
+
+        $exams = Exam::whereIn('teacher_id', $teacherIds)
+            ->where('status', 'published')
+            ->latest()
+            ->get();
 
         return view('student.exams.index', compact('exams'));
     }
@@ -44,6 +50,12 @@ class ExamController extends Controller
 
         if (!$student) {
             return "❌ الطالب غير موجود";
+        }
+
+        // Ensure the exam belongs to a teacher assigned to this student
+        $assignedTeacherIds = $student->teachers()->pluck('teachers.id');
+        if (!$assignedTeacherIds->contains($exam->teacher_id)) {
+            abort(403, 'غير مصرح لك بهذا الامتحان');
         }
 
         $level = $student->learning_level ?? 'medium';

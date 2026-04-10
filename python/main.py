@@ -290,7 +290,20 @@ def _read_review_aloud(review_data):
     speak_arabic(f"نتيجة {title}: حصلت على {total} من {max_s}، بنسبة {pct} بالمئة.")
 
     answers = review_data.get('answers', [])
-    wrong = [a for a in answers if not a.get('is_correct')]
+
+    # Pending review essays
+    pending = [a for a in answers if a.get('is_pending_review')]
+    if pending:
+        speak_arabic(f"يوجد {len(pending)} سؤال مقالي قيد المراجعة من المعلم:")
+        for a in pending:
+            speak_arabic(
+                f"السؤال: {a.get('question_text', '')}. "
+                f"إجابتك: {a.get('student_answer') or 'لا توجد إجابة'}. "
+                f"يتم مراجعتها."
+            )
+
+    # Wrong (non-pending) answers
+    wrong = [a for a in answers if not a.get('is_correct') and not a.get('is_pending_review')]
     if wrong:
         speak_arabic(f"لديك {len(wrong)} إجابة خاطئة:")
         for a in wrong:
@@ -300,7 +313,8 @@ def _read_review_aloud(review_data):
                 f"إجابتك: {student_ans}. "
                 f"الإجابة الصحيحة: {a.get('correct_answer', '')}"
             )
-    else:
+
+    if not wrong and not pending:
         speak_arabic("أحسنت! أجبت على جميع الأسئلة بشكل صحيح")
 
 
